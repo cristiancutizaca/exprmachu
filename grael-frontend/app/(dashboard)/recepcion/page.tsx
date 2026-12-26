@@ -416,16 +416,20 @@ export default function RecepcionPage() {
     }
   }
 
+  const [consultando, setConsultando] = useState(false)
   const buscarNumero = async () => {
     const numero = numeroBusqueda.trim()
-    if (!numero) return
+    if (!numero || consultando) return
+    setConsultando(true)
+    setSavedTicket(null)
     try {
-      const results = isDemoMode ? TICKETS_DB : (await ticketsApi.buscar({ numeroTicket: numero }, 1, 20)).data.data
+      const results = isDemoMode ? TICKETS_DB : (await ticketsApi.buscar({ numeroExacto: numero }, 1, 1)).data.data
       const found = results.find(t => t.numeroTicket === numero)
       if (!found) return toast.error('Ticket no encontrado')
       setSavedTicket(found)
       toast.success(`Ticket seleccionado: ${found.numeroTicket}`)
     } catch { toast.error('No se pudo consultar el ticket') }
+    finally { setConsultando(false) }
   }
 
   const imprimirDeclaracion = () => {
@@ -470,7 +474,7 @@ export default function RecepcionPage() {
     <div className="pb-28">
       <div className="mb-5"><BrandHero compact kicker="Recepción y despacho" title="Nueva recepción de carga" description="Registra encomiendas con remitente, destinatario, peso, ruta y comprobantes. Conserva los controles y validaciones del formulario." /></div>
       <PageHeader
-        title="Registro de la Nueva Recepcion de Carga"
+        title="Registro de una nueva recepción de carga"
         actions={
           <div className="flex gap-2">
             {isDemoMode && <Button variant="outline" size="sm" icon={<RefreshCw size={13}/>}
@@ -511,10 +515,10 @@ export default function RecepcionPage() {
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
                 <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400"/>
-                <Input className="pl-7 w-full" disabled={!busquedaMode} value={busquedaMode ? numeroBusqueda : savedTicket?.numeroTicket ?? ''} onChange={e => setNumeroBusqueda(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void buscarNumero() } }} placeholder="Buscar N° ticket..."/>
+                <Input className="pl-7 w-full" disabled={!busquedaMode || consultando} value={busquedaMode ? numeroBusqueda : savedTicket?.numeroTicket ?? ''} onChange={e => { setNumeroBusqueda(e.target.value); setSavedTicket(null) }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void buscarNumero() } }} placeholder="Buscar N° ticket..."/>
               </div>
-              {busquedaMode && <Button size="xs" onClick={buscarNumero}>Consultar</Button>}
-              <Toggle checked={busquedaMode} onChange={setBusqueda} label="Búsqueda"/>
+              {busquedaMode && <Button size="xs" loading={consultando} onClick={buscarNumero}>Consultar</Button>}
+              <Toggle checked={busquedaMode} onChange={value => { if (!consultando) setBusqueda(value) }} label="Búsqueda"/>
             </div>
           </FormField>
           <FormField label="Fecha de Emisión">

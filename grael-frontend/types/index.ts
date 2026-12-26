@@ -121,6 +121,7 @@ export interface Ticket {
 
 // ─── FILTROS BÚSQUEDA ─────────────────────────────────────────────────────────
 export interface FiltrosBusqueda {
+  numeroExacto?: string
   numeroTicket?:         string
   dniRuc?:               string
   origenId?:             string

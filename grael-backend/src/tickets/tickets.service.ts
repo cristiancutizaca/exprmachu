@@ -65,7 +65,8 @@ export class TicketsService {
     }
     if (!isGlobalRole(user) && filtros.sedeId && scopeSedeId !== filtros.sedeId) assertSedeAccess(user, filtros.sedeId, 'consultar')
 
-    if (filtros.numeroTicket) qb.andWhere('t.numeroTicket ILIKE :nt', { nt:`%${filtros.numeroTicket}%` })
+    if (filtros.numeroExacto) qb.andWhere('t.numeroTicket = :numeroExacto', { numeroExacto: filtros.numeroExacto })
+    else if (filtros.numeroTicket) qb.andWhere('t.numeroTicket ILIKE :nt', { nt:`%${filtros.numeroTicket}%` })
     if (filtros.dniRuc) qb.andWhere('(rem.ruc ILIKE :dr OR rem.dni ILIKE :dr OR des.ruc ILIKE :dr OR des.dni ILIKE :dr)', { dr:`%${filtros.dniRuc}%` })
     if (filtros.origenId) qb.andWhere('(CAST(t.origen_id AS text) = :oid OR origen.nombre ILIKE :origenNombre)', { oid:filtros.origenId, origenNombre:`%${filtros.origenId}%` })
     if (filtros.destinoId) qb.andWhere('(CAST(t.destino_id AS text) = :did OR destino.nombre ILIKE :destinoNombre)', { did:filtros.destinoId, destinoNombre:`%${filtros.destinoId}%` })

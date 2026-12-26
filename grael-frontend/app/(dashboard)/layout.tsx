@@ -81,7 +81,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }, [hydrated, isAuthenticated, authChecked, user?.rol, pathname, router])
 
   if (sessionError && isAuthenticated) return <div role="alert">No se pudo verificar la sesión. <button onClick={() => retry(n => n + 1)}>Reintentar</button></div>
-  if (!hydrated || !isAuthenticated || !authChecked || !canAccessRoute(user?.rol, pathname)) return null
+  if (!hydrated || !isAuthenticated || !authChecked || !canAccessRoute(user?.rol, pathname)) {
+    return <p role="status" className="p-6 text-sm text-gray-600">Verificando sesión…</p>
+  }
 
   return (
     <div className="flex flex-col h-screen overflow-hidden bg-gradient-to-b from-[#f7fbff] via-[#eef4fb] to-[#e8f0f8]">

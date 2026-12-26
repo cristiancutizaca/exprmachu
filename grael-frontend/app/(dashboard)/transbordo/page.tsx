@@ -1,7 +1,7 @@
 'use client'
 
 import { isDemoSession } from '@/lib/demo-session'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeftRight, CalendarDays, Download, Eye, MoreVertical, Plus, Search, Truck, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useAuthStore } from '@/store'
@@ -90,7 +90,8 @@ function Row({ item, onView, onAdvance }: { item: UiTransbordo; onView: () => vo
 
 export default function TransbordoPage() {
   const token = useAuthStore(s => s.token)
-  const user = useAuthStore(s => s.user)
+  const sedeId = useAuthStore(s => s.user?.sedeId)
+  const latestRequest = useRef(0)
   const isDemoMode = isDemoSession(token)
   const [items, setItems] = useState<UiTransbordo[]>(isDemoMode ? DEMO_ITEMS : [])
   const [destinos, setDestinos] = useState<Destino[]>(isDemoMode ? DESTINOS_LIST : [])
@@ -105,18 +106,19 @@ export default function TransbordoPage() {
 
   const listar = useCallback(async () => {
     if (isDemoMode) return
+    const serial = ++latestRequest.current
     setLoading(true)
     try {
-      const response = await transbordoApi.listar({ sedeId: user?.sedeId || undefined, origenId:fOrigen || undefined, destinoId:fDestino || undefined, desembarqueId:fDesembarque || undefined, fechaInicio:fInicio || undefined, fechaFin:fFin || undefined, page:1, limit:20 })
-      setItems(response.data.data.map(mapApiItem))
-    } catch (error: any) { toast.error(error.response?.data?.message || 'No se pudo listar transbordos') }
-    finally { setLoading(false) }
-  }, [isDemoMode, fOrigen, fDestino, fDesembarque, fInicio, fFin, user?.sedeId])
+      const response = await transbordoApi.listar({ sedeId: sedeId || undefined, origenId:fOrigen || undefined, destinoId:fDestino || undefined, desembarqueId:fDesembarque || undefined, fechaInicio:fInicio || undefined, fechaFin:fFin || undefined, page:1, limit:20 })
+      if (serial === latestRequest.current) setItems(response.data.data.map(mapApiItem))
+    } catch (error: any) { if (serial === latestRequest.current) toast.error(error.response?.data?.message || 'No se pudo listar transbordos') }
+    finally { if (serial === latestRequest.current) setLoading(false) }
+  }, [isDemoMode, fOrigen, fDestino, fDesembarque, fInicio, fFin, sedeId])
   useEffect(() => {
     if (isDemoMode) return
     destinosApi.listar().then(res=>setDestinos(res.data)).catch(()=>toast.error('No se pudo cargar destinos'))
-    listar()
-  }, [isDemoMode, listar])
+  }, [isDemoMode])
+  useEffect(() => { void listar() }, [listar])
 
   const filtered = useMemo(() => isDemoMode ? items.filter(item => (!fOrigen || item.origen === fOrigen) && (!fDestino || item.destino === fDestino) && (!fDesembarque || item.desembarqueEn === fDesembarque)) : items, [items, fOrigen, fDestino, fDesembarque, isDemoMode])
 
@@ -127,7 +129,7 @@ export default function TransbordoPage() {
       const item: UiTransbordo = { id:`demo-${Date.now()}`, codigo:`TRANS-DEMO-${Date.now().toString().slice(-4)}`, fechaCreacion:new Date().toLocaleString('es-PE'), estado:'ABIERTO', origen, destino, tickets:[], totalMonto:0, totalBultos:0, totalPeso:0, observacion:payload.observacion }
       setItems(prev=>[item, ...prev]); toast.success(`Transbordo ${item.codigo} creado`); return
     }
-    const response = await transbordoApi.crear({ ...payload, sedeId: user?.sedeId, motivo: payload.motivo || 'Transbordo operativo' })
+    const response = await transbordoApi.crear({ ...payload, sedeId: sedeId, motivo: payload.motivo || 'Transbordo operativo' })
     setItems(prev=>[mapApiItem(response.data), ...prev]); toast.success(`Transbordo ${response.data.codigo} creado`)
   }
 
@@ -151,6 +153,6 @@ export default function TransbordoPage() {
     <PageHeader title="Lista de Transbordo" actions={<div className="flex gap-2"><Button variant="outline" size="sm" onClick={listar} loading={loading}>Listar</Button><Button variant="dark" size="sm" icon={<Plus size={13}/>} onClick={()=>setShowCrear(true)}>Crear Transbordo</Button><Button variant="primary" size="sm" icon={<Download size={13}/>} onClick={descargar}>Descargar Manifiesto</Button></div>} />
     <Card className="mb-4"><div className="flex flex-wrap gap-3 items-end"><FormField label="Origen" className="min-w-[170px] flex-1"><Select value={fOrigen} onChange={e=>setFOrigen(e.target.value)}><option value="">TODOS</option>{destinos.map(d=><option key={d.id} value={isDemoMode ? d.nombre : d.id}>{d.nombre}</option>)}</Select></FormField><FormField label="Destino" className="min-w-[170px] flex-1"><Select value={fDestino} onChange={e=>setFDestino(e.target.value)}><option value="">TODOS</option>{destinos.map(d=><option key={d.id} value={isDemoMode ? d.nombre : d.id}>{d.nombre}</option>)}</Select></FormField><FormField label="Desembarque en" className="min-w-[170px] flex-1"><Select value={fDesembarque} onChange={e=>setFDesembarque(e.target.value)}><option value="">TODOS</option>{destinos.map(d=><option key={d.id} value={isDemoMode ? d.nombre : d.id}>{d.nombre}</option>)}</Select></FormField><FormField label="Fecha Inicio" className="min-w-[140px]"><Input type="date" value={fInicio} onChange={e=>setFInicio(e.target.value)} suffix={<CalendarDays size={12}/>} /></FormField><FormField label="Fecha Fin" className="min-w-[140px]"><Input type="date" value={fFin} onChange={e=>setFFin(e.target.value)} suffix={<CalendarDays size={12}/>} /></FormField><Button variant="primary" size="md" icon={<Search size={13}/>} onClick={listar}>Buscar</Button></div></Card>
     <Card padding={false} className="overflow-hidden"><div className="overflow-x-auto"><table className="w-full border-collapse"><thead><tr className="bg-[#f4f8fb] border-b border-gray-200">{['FECHA','ESTADO','TICKET','REMITENTE','DESTINATARIO','CONTENIDO','MONTO','MENÚ'].map(h=><th key={h} className="px-3 py-2.5 text-left text-[10px] font-bold text-gray-500 tracking-wider whitespace-nowrap">{h}</th>)}</tr></thead><tbody>{filtered.length===0 ? <tr><td colSpan={8}><EmptyState icon={<ArrowLeftRight size={28}/>} title="No se encontraron transbordos" subtitle="Ajuste los filtros o cree un transbordo nuevo" action={<Button variant="dark" size="sm" onClick={()=>setShowCrear(true)} icon={<Plus size={13}/>}>Crear Transbordo</Button>}/></td></tr> : filtered.map(item=><Row key={item.id} item={item} onView={()=>setDetalle(item)} onAdvance={()=>avanzar(item)}/>)}</tbody></table></div><div className="px-4 py-3 border-t border-gray-100 text-[11px] text-gray-500">{filtered.length} registro(s)</div></Card>
-    {showCrear && <ModalCrear destinos={destinos} sedeId={user?.sedeId || (isDemoMode ? 'demo-sede' : undefined)} onCrear={crear} onClose={()=>setShowCrear(false)}/>} {detalle && <Modal open title={`Detalle — ${detalle.codigo}`} onClose={()=>setDetalle(null)} footer={<Button variant="ghost" className="w-full" onClick={()=>setDetalle(null)}>Cerrar</Button>}><div className="space-y-3 text-[12px]"><div className="flex justify-between"><StatusBadge estado={detalle.estado}/><span className="text-gray-400">{detalle.fechaCreacion}</span></div><div className="grid grid-cols-2 gap-2"><div className="bg-gray-50 p-2"><span className="text-[10px] text-gray-400">ORIGEN</span><p>{detalle.origen}</p></div><div className="bg-gray-50 p-2"><span className="text-[10px] text-gray-400">DESTINO</span><p>{detalle.destino}</p></div><div className="bg-gray-50 p-2"><span className="text-[10px] text-gray-400">TICKETS</span><p>{detalle.tickets.join(', ') || 'Sin tickets'}</p></div><div className="bg-gray-50 p-2"><span className="text-[10px] text-gray-400">TOTAL</span><p>S/ {detalle.totalMonto.toFixed(2)}</p></div></div><Button variant="primary" size="sm" icon={<Download size={13}/>} onClick={descargar}>Descargar manifiesto</Button></div></Modal>}
+    {showCrear && <ModalCrear destinos={destinos} sedeId={sedeId || (isDemoMode ? 'demo-sede' : undefined)} onCrear={crear} onClose={()=>setShowCrear(false)}/>} {detalle && <Modal open title={`Detalle — ${detalle.codigo}`} onClose={()=>setDetalle(null)} footer={<Button variant="ghost" className="w-full" onClick={()=>setDetalle(null)}>Cerrar</Button>}><div className="space-y-3 text-[12px]"><div className="flex justify-between"><StatusBadge estado={detalle.estado}/><span className="text-gray-400">{detalle.fechaCreacion}</span></div><div className="grid grid-cols-2 gap-2"><div className="bg-gray-50 p-2"><span className="text-[10px] text-gray-400">ORIGEN</span><p>{detalle.origen}</p></div><div className="bg-gray-50 p-2"><span className="text-[10px] text-gray-400">DESTINO</span><p>{detalle.destino}</p></div><div className="bg-gray-50 p-2"><span className="text-[10px] text-gray-400">TICKETS</span><p>{detalle.tickets.join(', ') || 'Sin tickets'}</p></div><div className="bg-gray-50 p-2"><span className="text-[10px] text-gray-400">TOTAL</span><p>S/ {detalle.totalMonto.toFixed(2)}</p></div></div><Button variant="primary" size="sm" icon={<Download size={13}/>} onClick={descargar}>Descargar manifiesto</Button></div></Modal>}
   </div>
 }

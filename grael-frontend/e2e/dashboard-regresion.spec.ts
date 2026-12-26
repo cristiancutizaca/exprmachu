@@ -68,3 +68,76 @@ test('el tracking de un visitante usa la API pública', async ({ page }) => {
   await expect(page.getByText('DESPACHADO', { exact: true })).toBeVisible()
   await expect(page.getByText('MODO DEMO', { exact: true })).toHaveCount(0)
 })
+
+const qrTicket = {
+  id: 'qa-id', numeroTicket: 'QA-100', estado: 'PENDIENTE', tipoEntrega: 'AGENCIA',
+  origen: { nombre: 'Cusco' }, destino: { nombre: 'Lima' }, mercaderias: [],
+  remitente: { razonSocial: 'Origen' }, destinatario: { razonSocial: 'Destino' },
+  total: '12.50', subTotal: '10.59', igv: '1.91',
+}
+
+test('QR de ticket y bulto consultan el código exacto y recuperan el detalle', async ({ page }) => {
+  await session(page)
+  await page.route('**/api/v1/tickets?*', route => {
+    const code = new URL(route.request().url()).searchParams.get('numeroExacto')
+    return route.fulfill({ json: { data: code === 'QA-100' ? [qrTicket] : [] } })
+  })
+  await page.route('**/api/v1/bultos?*', route => {
+    const code = new URL(route.request().url()).searchParams.get('codigoExacto')
+    return route.fulfill({ json: { data: [{ codigo: code, ticketId: 'qa-id' }] } })
+  })
+  await page.route('**/api/v1/tickets/qa-id', route => route.fulfill({ json: qrTicket }))
+  await page.goto('/busqueda-qr')
+  const input = page.getByPlaceholder('301-0631143 o escanear QR...')
+  for (const qr of ['GRAEL|TICKET|QA-100|TOTAL|12.50|ESTADO|PENDIENTE', 'GRAEL|BULTO|B-2', 'GRAEL|BULTO|B-2|TICKET|QA-100']) {
+    await input.fill(qr)
+    await expect(page.getByText('Ticket encontrado')).toHaveCount(0)
+    await input.press('Enter')
+    await expect(page.getByText('QA-100', { exact: true })).toBeVisible()
+  }
+  await input.fill('GRAEL|TICKET|')
+  await input.press('Enter')
+  await expect(page.getByText(/Código QR inválido/)).toBeVisible()
+})
+
+test('una consulta anterior no reemplaza al ticket actual ni reactiva el cobro', async ({ page }) => {
+  await session(page)
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/v1/tickets?*', async route => {
+    if (route.request().url().includes('QA-100')) {
+      await pending
+      return route.fulfill({ json: { data: [qrTicket] } })
+    }
+    return route.fulfill({ json: { data: [{ ...qrTicket, numeroTicket: 'QA-200', pagado: true }] } })
+  })
+  await page.goto('/busqueda-qr')
+  const input = page.getByPlaceholder('301-0631143 o escanear QR...')
+  await input.fill('GRAEL|TICKET|QA-100')
+  const first = page.waitForRequest('**/tickets?*QA-100*')
+  await input.press('Enter')
+  await first
+  await input.fill('GRAEL|TICKET|QA-200')
+  await input.press('Enter')
+  await expect(page.getByText('QA-200')).toBeVisible()
+  const done = page.waitForResponse('**/tickets?*QA-100*')
+  release()
+  await (await done).finished()
+  await page.waitForLoadState('networkidle')
+  await expect(page.getByText('QA-200')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Registrar pago' })).toHaveCount(0)
+})
+
+test('inventario conserva faltantes y observados sin permitir su recojo', async ({ page }) => {
+  await session(page)
+  await page.route('**/api/v1/inventario/bultos?*', route => route.fulfill({ json: {
+    data: ['FALTANTE', 'OBSERVADO', 'EN_TRANSITO'].map(estado => ({
+      id: estado, estado, ticketId: 'QA-' + estado, createdAt: '2026-11-01T10:00:00Z',
+    })),
+  } }))
+  await page.goto('/inventario')
+  for (const label of ['Faltante', 'Observado', 'EN TRANSITO']) {
+    await expect(page.getByRole('cell', { name: label, exact: true })).toBeVisible()
+  }
+  await expect(page.getByRole('button', { name: 'Recogido' })).toHaveCount(0)
+})
