@@ -1,13 +1,13 @@
 'use client'
 import { isDemoSession } from '@/lib/demo-session'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { QrCode, Search, CheckCircle, Package, Truck, Ship, AlertCircle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { Button, Card, PageHeader, FormField, Input, Badge } from '@/components/ui'
 import { TICKETS_DB } from '@/lib/demo/data'
 import { bultosApi, ticketsApi } from '@/lib/api'
 import { useAuthStore } from '@/store'
-import { formatMoney, ESTADO_COLORS, formatDateTime } from '@/lib/utils'
+import { formatMoney, ESTADO_COLORS } from '@/lib/utils'
 import type { Ticket } from '@/types'
 
 export default function BusquedaQRPage() {
@@ -17,39 +17,56 @@ export default function BusquedaQRPage() {
   const [searching, setSearching] = useState(false)
   const [resultado, setResultado] = useState<Ticket | null | 'notfound'>(null)
 
+  const request = useRef(0)
+  const [paying, setPaying] = useState(false)
+  const [error, setError] = useState('')
+
+  const cambiarCodigo = (value: string) => {
+    request.current++
+    setSearching(false)
+    setResultado(null)
+    setError('')
+    setQrInput(value)
+  }
+
   const buscar = async (valor?: string) => {
     const q = (valor || qrInput).trim()
-    if (!q) return
+    if (!q || paying || (searching && !valor)) return
+    const serial = ++request.current
+    setResultado(null)
+    setError('')
+    const parts = q.split('|')
+    const kind = parts.length === 1 ? 'MANUAL' : parts[1]
+    const code = parts.length === 1 ? q : parts[2]?.trim()
+    if (parts.length > 1 && (parts[0] !== 'GRAEL' || !['TICKET', 'BULTO'].includes(kind) || !code)) {
+      setSearching(false)
+      setError('Código QR inválido. Ingrese el número manualmente.')
+      return
+    }
     setSearching(true)
-    const qrParts = q.split('|')
-    const numBusqueda = qrParts.length >= 2 ? qrParts[1] : q
     try {
+      let ticket: Ticket | undefined
       if (isDemoMode) {
-        await new Promise(r => setTimeout(r, 300))
-        const ticket = TICKETS_DB.find(t => t.numeroTicket === numBusqueda || t.numeroTicket.includes(numBusqueda) || t.id === numBusqueda)
-        setResultado(ticket || 'notfound')
-        if (!ticket) toast.error('Ticket no encontrado')
+        ticket = TICKETS_DB.find(t => t.numeroTicket === code || t.id === code || t.bultos?.some(b => b.codigo === code))
       } else {
-        const bultoResponse = await bultosApi.listar({ codigo: q, page: 1, limit: 1 })
-        const bulto: any = bultoResponse.data?.data?.[0]
-        let ticketFound = false
-        const partialTicket: any = bulto?.ticket
-        const hasTicketRelations = Boolean(partialTicket?.origen && partialTicket?.destino && partialTicket?.remitente && partialTicket?.destinatario)
-        if (hasTicketRelations) {
-          const detailResponse = await ticketsApi.getById(partialTicket.id)
-          ticketFound = Boolean(detailResponse.data?.id)
-          setResultado(ticketFound ? { ...detailResponse.data, bultos: [bulto] } as Ticket : 'notfound')
-        } else {
-          const ticketResponse = await ticketsApi.buscar({ numeroTicket: numBusqueda } as any, 1, 1)
-          ticketFound = Boolean(ticketResponse.data?.data?.[0])
-          setResultado(ticketResponse.data?.data?.[0] || 'notfound')
+        if (kind !== 'BULTO') {
+          const response = await ticketsApi.buscar({ numeroExacto: code }, 1, 1)
+          if (serial !== request.current) return
+          ticket = response.data.data.find(t => t.numeroTicket === code)
         }
-        if (!ticketFound) toast.error('Bulto o ticket no encontrado')
+        if (!ticket && kind !== 'TICKET') {
+          const response = await bultosApi.listar({ codigoExacto: code, limit: 1 })
+          if (serial !== request.current) return
+          const bulto = response.data.data.find(b => b.codigo === code)
+          if (bulto?.ticketId) ticket = (await ticketsApi.getById(bulto.ticketId)).data
+        }
       }
-    } catch (error: any) {
-      setResultado('notfound')
-      toast.error(error.response?.data?.message || 'Error de conexión al buscar en el API')
-    } finally { setSearching(false) }
+      if (serial === request.current) setResultado(ticket || 'notfound')
+    } catch {
+      if (serial === request.current) setError('No se pudo completar la consulta. Intente nuevamente.')
+    } finally {
+      if (serial === request.current) setSearching(false)
+    }
   }
 
   const estadoIcon: Record<string, any> = {
@@ -63,13 +80,15 @@ export default function BusquedaQRPage() {
   const t = resultado && resultado !== 'notfound' ? resultado : null
 
   const registrarPago = async () => {
-    if (!t) return
+    if (!t || paying) return
     if (isDemoMode) { toast.success('Pago aplicado en modo Demo'); setResultado({ ...t, pagado: true }); return }
+    setPaying(true)
     try {
       const response = await ticketsApi.registrarPago(t.id)
       setResultado(response.data)
       toast.success('Pago registrado')
     } catch (error: any) { toast.error(error.response?.data?.message || 'No se pudo registrar el pago') }
+    finally { setPaying(false) }
   }
 
   const imprimirTicket = async () => {
@@ -106,7 +125,7 @@ export default function BusquedaQRPage() {
           </div>
           <p className="text-[14px] font-semibold text-gray-700">Escanear código QR</p>
           <p className="text-[12px] text-gray-400 mt-1">
-            Apunte la cámara al código QR del ticket, o ingrese el número manualmente
+            Use un lector QR o ingrese el número de ticket o código de bulto
           </p>
         </div>
 
@@ -114,13 +133,14 @@ export default function BusquedaQRPage() {
           <div className="flex gap-2">
             <Input
               value={qrInput}
-              onChange={e => setQrInput(e.target.value)}
+              disabled={paying}
+              onChange={e => cambiarCodigo(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && buscar()}
               placeholder="301-0631143 o escanear QR..."
               className="flex-1 text-[14px] py-3"
               autoFocus
             />
-            <Button variant="primary" loading={searching} icon={<Search size={13}/>}
+            <Button variant="primary" disabled={paying} loading={searching} icon={<Search size={13}/>}
               onClick={() => buscar()} className="px-5">
               Buscar
             </Button>
@@ -142,11 +162,11 @@ export default function BusquedaQRPage() {
         </div>}
       </Card>
 
-      {/* Resultado - no encontrado */}
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       {resultado === 'notfound' && (
         <Card className="text-center py-10">
           <AlertCircle size={32} className="mx-auto mb-3 text-red-400"/>
-          <p className="text-[14px] font-semibold text-gray-700">Ticket no encontrado</p>
+          <p className="text-[14px] font-semibold text-gray-700">Bulto o ticket no encontrado</p>
           <p className="text-[12px] text-gray-400 mt-1">Verifique el número e intente nuevamente</p>
         </Card>
       )}
@@ -222,7 +242,7 @@ export default function BusquedaQRPage() {
                   variant={t.pagado ? 'pagado' : 'nopagado'}
                   className="text-[12px] px-3 py-1"
                 />
-                <p className="text-[10px] text-gray-400 mt-1">Fecha: {t.fechaEmision.split(' ')[0]}</p>
+                <p className="text-[10px] text-gray-400 mt-1">Fecha: {t.fechaEmision?.split(/[T ]/)[0] || 'Sin fecha'}</p>
                 <p className="text-[10px] text-gray-400">Usuario: {t.usuarioCreacion}</p>
               </div>
             </div>
@@ -231,7 +251,7 @@ export default function BusquedaQRPage() {
           {/* Acciones */}
           <div className="flex gap-2 flex-wrap">
             {!t.pagado && !t.anulado && (
-              <Button variant="success" icon={<CheckCircle size={13}/>} onClick={registrarPago}>
+              <Button variant="success" icon={<CheckCircle size={13}/>} loading={paying} onClick={registrarPago}>
                 Registrar pago
               </Button>
             )}
@@ -241,7 +261,7 @@ export default function BusquedaQRPage() {
             <Button variant="outline" icon={<Package size={13}/>} onClick={imprimirTicket}>
               Imprimir ticket
             </Button>
-            <Button variant="ghost" onClick={() => { setResultado(null); setQrInput('') }}>
+            <Button variant="ghost" disabled={paying} onClick={() => cambiarCodigo('')}>
               Nueva búsqueda
             </Button>
           </div>

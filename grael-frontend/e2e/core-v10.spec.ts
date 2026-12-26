@@ -9,7 +9,7 @@ test('login real, drawer overlay y logout', async ({ page }) => {
   await page.getByRole('button', { name: 'Ingresar' }).click()
   await expect(page).toHaveURL(/\/dashboard$/)
   await page.goto('/recepcion')
-  await expect(page.getByText('Registro de la Nueva Recepcion de Carga')).toBeVisible()
+  await expect(page.getByText('Registro de una nueva recepción de carga')).toBeVisible()
 
   const drawer = page.getByRole('complementary', { name: 'Menú Operaciones' })
   await expect(drawer).toHaveCSS('transform', /matrix\(1, 0, 0, 1, -/)

@@ -53,7 +53,8 @@ export class BultosService {
     if (scopeSedeId) qb.andWhere('(b.sede_actual_id = :scopeSedeId OR (b.sede_actual_id IS NULL AND creator.sede_id = :scopeSedeId))', { scopeSedeId })
     if (query.sedeId && scopeSedeId !== query.sedeId) assertSedeAccess(user, query.sedeId, 'consultar bultos')
     if (query.ticketId) qb.andWhere('b.ticketId = :ticketId', { ticketId: query.ticketId })
-    if (query.codigo) qb.andWhere('b.codigo ILIKE :codigo', { codigo: `%${query.codigo}%` })
+    if (query.codigoExacto) qb.andWhere('b.codigo = :codigoExacto', { codigoExacto: query.codigoExacto })
+    else if (query.codigo) qb.andWhere('b.codigo ILIKE :codigo', { codigo: `%${query.codigo}%` })
     if (query.estado) qb.andWhere('b.estado = :estado', { estado: query.estado })
     const [data, total] = await qb.getManyAndCount()
     return { data, total, page, limit, totalPages: Math.ceil(total / limit) }

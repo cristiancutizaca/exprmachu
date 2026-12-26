@@ -93,7 +93,7 @@ export const ticketsApi = {
 
 // ─── BULTOS / TRACKING V2 ─────────────────────────────────────────────────────
 export const bultosApi = {
-  listar: (params: { ticketId?: string; codigo?: string; estado?: string; page?: number; limit?: number }) =>
+  listar: (params: { ticketId?: string; codigoExacto?: string; codigo?: string; estado?: string; page?: number; limit?: number }) =>
     api.get<PaginatedResponse<Bulto>>('/bultos', { params }),
   crear: (data: Partial<Bulto> & { ticketId: string }) => api.post<Bulto>('/bultos', data),
   cambiarEstado: (id: string, estado: string, observacion?: string) => api.patch<Bulto>(`/bultos/${id}/estado`, { estado, observacion }),

@@ -1,6 +1,6 @@
 'use client'
 import { isDemoSession } from '@/lib/demo-session'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Warehouse, Search, Package, Clock, CheckCircle, RotateCcw } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { Button, Card, PageHeader, FormField, Input, Select } from '@/components/ui'
@@ -9,7 +9,9 @@ import { bultosApi, inventarioApi } from '@/lib/api'
 import { useAuthStore } from '@/store'
 import type { ItemInventario } from '@/lib/demo/data'
 
-const ESTADO_STYLE = {
+type InventoryRow = Omit<ItemInventario, 'estado'> & { estado: string }
+
+const ESTADO_STYLE: Record<string, { label: string; bg: string; text: string }> = {
   EN_ALMACEN: { label:'En Almacén', bg:'bg-blue-100', text:'text-blue-700' },
   RECOGIDO:   { label:'Recogido',   bg:'bg-green-100',text:'text-green-700' },
   DEVUELTO:   { label:'Devuelto',   bg:'bg-gray-100', text:'text-gray-600' },
@@ -19,33 +21,40 @@ const ESTADO_STYLE = {
 
 export default function InventarioPage() {
   const token = useAuthStore(s => s.token)
-  const user = useAuthStore(s => s.user)
+  const sedeId = useAuthStore(s => s.user?.sedeId)
+  const latestRequest = useRef(0)
   const isDemoMode = isDemoSession(token)
-  const [items, setItems] = useState<ItemInventario[]>(isDemoMode ? INVENTARIO_DB : [])
+  const [items, setItems] = useState<InventoryRow[]>(isDemoMode ? INVENTARIO_DB : [])
   const [filtro, setFiltro] = useState('')
   const [estadoFiltro, setEstadoFiltro] = useState('')
   const [loading, setLoading] = useState(false)
 
   const cargarInventario = useCallback(async () => {
     if (isDemoMode) { setItems(INVENTARIO_DB); return }
+    const serial = ++latestRequest.current
     setLoading(true)
     try {
-      const response = await inventarioApi.listarBultos({ sedeId: user?.sedeId || undefined, estado: estadoFiltro || undefined, limit: 100 })
+      const response = await inventarioApi.listarBultos({ sedeId: sedeId || undefined, estado: estadoFiltro || undefined, limit: 100 })
+      if (serial !== latestRequest.current) return
       const rows = response.data?.data || []
       setItems(rows.map((b: any) => ({
         id: b.id, numeroTicket: b.ticket?.numeroTicket || b.ticketId, mercaderia: b.tipo || 'Carga', descripcion: b.descripcion || '—',
         remitente: b.ticket?.remitente?.razonSocial || '—', destinatario: b.ticket?.destinatario?.razonSocial || '—',
         origen: b.ticket?.origen?.nombre || '—', destino: b.ticket?.destino?.nombre || '—', ubicacion: b.ubicacionActual?.codigo || 'Sin ubicación',
-        bultos: Number(b.cantidad || 1), peso: Number(b.pesoReal || 0), estado: b.estado === 'ENTREGADO' ? 'RECOGIDO' : b.estado === 'DEVUELTO' ? 'DEVUELTO' : 'EN_ALMACEN',
+        bultos: Number(b.cantidad || 1), peso: Number(b.pesoReal || 0), estado: b.estado === 'ENTREGADO' ? 'RECOGIDO' : b.estado || 'SIN_ESTADO',
         diasEnAlmacen: Math.max(0, Math.floor((Date.now() - new Date(b.createdAt).getTime()) / 86400000)),
       })))
-    } catch (error: any) { toast.error(error.response?.data?.message || 'No se pudo cargar el inventario real') }
-    finally { setLoading(false) }
-  }, [estadoFiltro, isDemoMode, user?.sedeId])
+    } catch (error: any) {
+      if (serial !== latestRequest.current) return
+      setItems([])
+      toast.error(error.response?.data?.message || 'No se pudo cargar el inventario real')
+    }
+    finally { if (serial === latestRequest.current) setLoading(false) }
+  }, [estadoFiltro, isDemoMode, sedeId])
 
   useEffect(() => { cargarInventario() }, [cargarInventario])
 
-  const cambiarEstado = async (item: ItemInventario, estado: 'ENTREGADO' | 'DEVUELTO') => {
+  const cambiarEstado = async (item: InventoryRow, estado: 'ENTREGADO' | 'DEVUELTO') => {
     if (isDemoMode) {
       setItems(prev => prev.map(current => current.id === item.id ? { ...current, estado: estado === 'ENTREGADO' ? 'RECOGIDO' : 'DEVUELTO' } : current))
       toast.success(estado === 'ENTREGADO' ? 'Marcado como recogido' : 'Marcado como devuelto')
@@ -117,7 +126,9 @@ export default function InventarioPage() {
             </thead>
             <tbody>
               {filtrados.map(item => {
-                const est = ESTADO_STYLE[item.estado]
+                const est = ESTADO_STYLE[item.estado] ?? {
+                  label: item.estado.replaceAll('_', ' '), bg: 'bg-gray-100', text: 'text-gray-700',
+                }
                 const alerta = item.estado === 'EN_ALMACEN' && item.diasEnAlmacen > 3
                 return (
                   <tr key={item.id} className={`border-b border-gray-100 hover:bg-gray-50 ${alerta?'bg-red-50/30':''}`}>
@@ -156,13 +167,13 @@ export default function InventarioPage() {
                     <td className="px-3 py-3">
                       <div className="flex gap-1.5">
                         {item.estado === 'EN_ALMACEN' && (
-                          <button onClick={()=>cambiarEstado(item, 'ENTREGADO') }
+                          <button disabled={loading} onClick={()=>cambiarEstado(item, 'ENTREGADO') }
                             className="px-2 py-1 bg-green-600 text-white text-[10px] rounded hover:bg-green-700 flex items-center gap-1">
                             <CheckCircle size={10}/> Recogido
                           </button>
                         )}
                         {item.estado === 'EN_ALMACEN' && (
-                          <button onClick={()=>cambiarEstado(item, 'DEVUELTO') }
+                          <button disabled={loading} onClick={()=>cambiarEstado(item, 'DEVUELTO') }
                             className="px-2 py-1 bg-gray-200 text-gray-600 text-[10px] rounded hover:bg-gray-300 flex items-center gap-1">
                             <RotateCcw size={10}/> Dev.
                           </button>
